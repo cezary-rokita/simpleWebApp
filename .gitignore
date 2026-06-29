@@ -1,0 +1,10 @@
+node_modules/
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+
+# Saved auth session (cookies + localStorage). Never commit secrets.
+/playwright/.auth/
