@@ -1,0 +1,21 @@
+{
+  "name": "multi-system-playwright-framework",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Playwright TS test framework for multiple GuideWire systems and Salesforce",
+  "scripts": {
+    "test": "playwright test",
+    "test:pc": "playwright test --project=policy-center",
+    "test:cc": "playwright test --project=claim-center",
+    "test:bc": "playwright test --project=billing-center",
+    "test:sf": "playwright test --project=salesforce",
+    "typecheck": "tsc --noEmit",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "@types/node": "^22.10.0",
+    "dotenv": "^16.4.7",
+    "typescript": "^5.7.0"
+  }
+}
