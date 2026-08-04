@@ -15,6 +15,7 @@ src/
 │   ├── logger.ts         Logger facade (levels + steps), fans out to sinks
 │   └── sinks.ts          console / file / report sinks + registry for custom ones
 ├── auth/
+│   ├── auth-strategies.ts  pluggable login methods (UI form / SSO / API) + registry
 │   ├── file-lock.ts      cross-process mutex (mkdir-based, stale-safe)
 │   └── storage-state-manager.ts  cached auth state per (system, env, user)
 ├── systems/
@@ -68,6 +69,43 @@ test.use({ pcAuth: { user: 'default', storageState: 'none' } });       // unauth
 | `reuse` (default) | login once per (system, env, user) across all workers, share cached state |
 | `fresh` | UI login inside the test's own context; never touches the shared cache |
 | `none` | start unauthenticated (login page / negative tests) |
+
+### Auth strategies (how sessions are established)
+
+Orthogonal to storage-state handling: whenever a session must be created,
+the fixture invokes an `AuthStrategy` — the storage-state machinery doesn't
+care how cookies are minted. Built-in strategies:
+
+- `default` — the system class's native UI login (GW login DV / SF form)
+- `okta-sso` — template for an Okta-hosted IdP redirect flow (tune selectors
+  or subclass for MFA steps; adaptable to ADFS / Azure AD)
+- `sf-frontdoor` — Salesforce SOAP login + `frontdoor.jsp`, an API-minted
+  session that skips the UI form entirely (swap in OAuth for MFA-only orgs)
+
+The method resolves per system, most specific first: per-test override →
+`<SYSTEM>_<ENV>_AUTH_METHOD` → `<SYSTEM>_AUTH_METHOD` → `default`. So QA can
+use local form login while UAT goes through SSO, with no test changes:
+
+```bash
+PC_UAT_AUTH_METHOD=okta-sso
+SF_AUTH_METHOD=sf-frontdoor
+```
+
+```ts
+// or per test/block:
+test.use({ sfAuth: { user: 'default', method: 'sf-frontdoor' } });
+```
+
+Custom strategies register by name:
+
+```ts
+registerAuthStrategy('azure-sso', new MyAzureStrategy());
+```
+
+Sessions minted by different methods carry different cookies, so the method
+is part of the state-file identity — SSO state and form-login state never
+mix in the cache. Note for SSO: align `maxAgeMinutes` with the IdP session
+lifetime, and use `perWorker` if the IdP limits concurrent sessions.
 
 **Single-session systems**: GuideWire kills a user's first session when the
 same user logs in again. For parallel `fresh` logins (or to isolate sessions

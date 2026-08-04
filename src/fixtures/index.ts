@@ -19,6 +19,7 @@
  */
 
 import { test as base, expect } from '@playwright/test';
+import { getAuthStrategy, resolveAuthMethod } from '../auth/auth-strategies';
 import { StorageStateManager } from '../auth/storage-state-manager';
 import { EnvironmentConfig, getEnvironment, requireSystem, SystemId } from '../config/environments';
 import { getUser } from '../config/users';
@@ -37,6 +38,13 @@ export interface SystemAuthOptions {
   user: string;
   /** Default 'reuse'. */
   storageState?: StorageStateMode;
+  /**
+   * How the session is established: 'default' (the system's native UI
+   * login), 'okta-sso', 'sf-frontdoor', or any name registered via
+   * registerAuthStrategy(). Falls back to <SYSTEM>_<ENV>_AUTH_METHOD /
+   * <SYSTEM>_AUTH_METHOD env vars, then 'default'.
+   */
+  method?: string;
   /** Overrides the manager's default state expiry for this system. */
   maxAgeMinutes?: number;
   /**
@@ -101,6 +109,16 @@ async function provisionSystem<T extends BaseSystem>(
   const workerIndex = auth.perWorker ? testInfo.parallelIndex : undefined;
   const logger = args.logger.child(systemId);
   const user = mode === 'none' ? undefined : getUser(systemId, environment.name, auth.user, workerIndex);
+  const method = resolveAuthMethod(systemId, environment.name, auth.method);
+  const strategy = getAuthStrategy(method);
+
+  // Sessions minted by different methods are not interchangeable (an SSO
+  // session carries IdP cookies a form login doesn't), so the method is part
+  // of the state-file identity alongside the worker discriminator.
+  const suffix =
+    [method !== 'default' ? method : undefined, auth.perWorker ? `w${testInfo.parallelIndex}` : undefined]
+      .filter(Boolean)
+      .join('--') || undefined;
 
   let storageStatePath: string | undefined;
   if (mode === 'reuse' && user) {
@@ -109,15 +127,15 @@ async function provisionSystem<T extends BaseSystem>(
         system: systemId,
         env: environment.name,
         user: user.id,
-        suffix: auth.perWorker ? `w${testInfo.parallelIndex}` : undefined,
+        suffix,
       },
       async (statePath) => {
-        logger.info(`minting storage state for ${systemId}/${user.id}`);
+        logger.info(`minting storage state for ${systemId}/${user.id} via "${method}"`);
         const context = await browser.newContext({ baseURL: systemConfig.baseUrl });
         try {
           const page = await context.newPage();
           const system = new SystemClass(page, systemConfig, logger);
-          await system.login(user);
+          await strategy.authenticate(system, user);
           await context.storageState({ path: statePath });
         } finally {
           await context.close();
@@ -135,7 +153,7 @@ async function provisionSystem<T extends BaseSystem>(
     const page = await context.newPage();
     const system = new SystemClass(page, systemConfig, logger);
     if (mode === 'fresh' && user) {
-      await system.login(user);
+      await strategy.authenticate(system, user);
     }
     await use(system);
   } finally {
